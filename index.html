@@ -92,6 +92,10 @@
   .field { width: 100%; border: 2px solid var(--ink); border-radius: 14px; padding: 10px 12px; font-size: 16px; background: #fff; }
   .field:focus { outline: none; box-shadow: 0 0 0 3px rgba(255,61,104,.35); }
   .field-sm { padding: 7px 10px; font-size: 15px; border-radius: 10px; }
+  .model-box { border: 2px dashed rgba(0,0,0,.18); border-radius: 14px; padding: 10px 12px; background: rgba(255,255,255,.6); }
+  .model-box .label { font-size: 13px; margin-bottom: 4px; }
+  .model-box select { font-size: 15px; }
+  .model-hint { font-size: 11px; opacity: .65; margin-top: 4px; line-height: 1.5; }
   .label { font-weight: 800; font-size: 14px; margin-bottom: 6px; display: block; }
   .pw-wrap { position: relative; }
   .pw-wrap .field { padding-right: 48px; }
@@ -473,7 +477,12 @@
       <div class="sns-row"><i class="fa-brands fa-facebook"></i><input id="snsFb" class="field field-sm" maxlength="200" placeholder="FacebookのURL" inputmode="url"></div>
       <div class="sns-row"><i class="fa-solid fa-link"></i><input id="snsOther" class="field field-sm" maxlength="200" placeholder="その他のURL（https://…）" inputmode="url"></div>
       <p id="snsErr" class="form-err"></p>
-      <p class="text-xs text-ink/60 mt-3 mb-4">投稿はGeminiが内容をチェックしてから地図に載ります。</p>
+      <p class="text-xs text-ink/60 mt-3 mb-2">投稿はGeminiが内容をチェックしてから地図に載ります。</p>
+      <div class="model-box mb-4">
+        <label class="label" for="postModel"><i class="fa-solid fa-robot"></i> チェックに使うAIモデル</label>
+        <select id="postModel" class="field field-sm model-select"></select>
+        <p class="model-hint">選んだモデルが使えない時は、汎用の最新モデルに自動で切り替わります</p>
+      </div>
     </div>
   </div>
 
@@ -537,6 +546,14 @@
     <h3>🔊 読み上げ</h3>
     <p>詳細の「読み上げ」で内容を音声で聞けます（ログイン中はAI音声、それ以外は端末の音声）。</p>
 
+    <h3>🤖 AIモデル（Gemini）</h3>
+    <p>投稿のチェックとキャッチコピー作りに使うAIを選べます。ふだんは「自動モード」でOKです。</p>
+    <div class="model-box mt-2">
+      <label class="label" for="helpModel">使うAIモデル</label>
+      <select id="helpModel" class="field field-sm model-select"></select>
+      <p class="model-hint">選んだモデルが使えない時は、汎用の最新モデルに自動で切り替わります。選択はこの端末に保存されます。</p>
+    </div>
+
     <h3>⚠️ 注意・免責</h3>
     <ul>
       <li>自宅など個人が特定される場所は投稿しないでください。初対面の人とは人目のある場所で会いましょう。</li>
@@ -544,7 +561,7 @@
       <li>自己責任でご利用ください。会員同士の問題は当事者間で解決してください。</li>
     </ul>
 
-    <p class="text-xs text-ink/50 mt-6 mb-2 text-center">今CoCo（いまココ）　画面 <span class="ver-app"></span>　／　サーバー <span id="verServer">確認中…</span></p>
+    <p class="text-xs text-ink/50 mt-6 mb-2 text-center">今CoCo（いまココ）　画面 <span class="ver-app"></span>　／　サーバー <span id="verServer">確認中…</span><br>AIモデル <span id="verModel">-</span></p>
   </div>
 </section>
 
@@ -614,8 +631,23 @@
 /* =========================================================
  * 設定：GASのウェブアプリURL
  * ========================================================= */
-const APP_VERSION = 'v2.0.2';   // 画面のバージョン（GAS側の APP_VERSION とそろえる）
+const APP_VERSION = 'v2.1.0';   // 画面のバージョン（GAS側の APP_VERSION とそろえる）
 const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxxQSPk7DVxkqxCOg-7ptiq7kYNumIdaHkaRwnPsbxf7Tv8diDNPvlFXrtepWp2gKb5qw/exec';
+
+/* =========================================================
+ * Geminiモデルの選択肢（value がAPIのモデルID、'' = 自動）
+ *   指定モデルが使えない（廃止・未公開・名前違い）時は
+ *   GAS側で汎用の最新モデルへ自動で切り替わる
+ * ========================================================= */
+const GEMINI_MODEL_OPTIONS = [
+  { value: '',                  label: '自動モード（汎用の最新）' },
+  { value: 'gemini-4-hydrogen', label: '4 Hydrogen（日々の暮らしをサポート）' },
+  { value: 'gemini-4-neon',     label: '4 Neon（Deeper analysis）' },
+  { value: 'gemini-4-carbon',   label: '4 Carbon（Code & complex work）' },
+  { value: 'gemini-4-argon',    label: '4 Argon' },
+  { value: 'gemini-3.8-flash',  label: '3.8 Flash' },
+  { value: 'gemini-3.5-flash',  label: '3.5 Flash' },
+];
 
 const CATS = [
   { id: 'camp',       label: 'キャンプ',   icon: '⛺', color: '#2BB673' },
@@ -639,6 +671,7 @@ const AREAS = ['北海道', '東北', '関東', '中部', '近畿', '中国', '�
 const SNS_ICONS = { x: 'fa-brands fa-x-twitter', instagram: 'fa-brands fa-instagram', line: 'fa-brands fa-line', facebook: 'fa-brands fa-facebook', other: 'fa-solid fa-link' };
 const LS_KEY = 'imacoco_auth_v2';
 const LS_SNS = 'imacoco_sns_v1';
+const LS_MODEL = 'imacoco_gemini_model_v1';
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
 const MAX_PEOPLE = 20;
 const DAY = 86400000;
@@ -1774,11 +1807,56 @@ function setServerVersion(v) {
   state.serverVersion = v;
   const el = $('#verServer'); if (el) el.textContent = v;
 }
+
+/* ---------- Geminiモデル選択 ---------- */
+const Model = {
+  value: '',          // '' = 自動
+  serverDefault: '',  // 自動のときにサーバーが使うモデル
+  lastUsed: '',       // 直近の投稿で実際に使われたモデル
+  label(v) { const o = GEMINI_MODEL_OPTIONS.find(x => x.value === v); return o ? o.label : v; },
+  init() {
+    let saved = null;
+    try { saved = localStorage.getItem(LS_MODEL); } catch (_) {}
+    if (saved !== null && GEMINI_MODEL_OPTIONS.some(o => o.value === saved)) this.value = saved;
+    $$('.model-select').forEach(sel => {
+      sel.innerHTML = GEMINI_MODEL_OPTIONS.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+      sel.value = this.value;
+      sel.addEventListener('change', () => this.set(sel.value, true));
+    });
+    this.render();
+  },
+  set(v, notify) {
+    this.value = GEMINI_MODEL_OPTIONS.some(o => o.value === v) ? v : '';
+    try { localStorage.setItem(LS_MODEL, this.value); } catch (_) {}
+    $$('.model-select').forEach(sel => { sel.value = this.value; });
+    this.lastUsed = '';
+    this.render();
+    if (notify) toast('AIモデル：' + this.label(this.value), 1800);
+  },
+  render() {
+    const el = $('#verModel'); if (!el) return;
+    if (this.lastUsed) { el.textContent = this.lastUsed; return; }
+    el.textContent = this.value
+      ? this.value
+      : '自動' + (this.serverDefault ? '（' + this.serverDefault + '）' : '');
+  },
+  // 投稿結果のモデル情報を反映（使えずに切り替わったら知らせる）
+  applyResult(j) {
+    if (!j || !j.model) return;
+    this.lastUsed = j.fallback ? j.model + '（' + j.requestedModel + ' が使えず自動で切替）' : j.model;
+    this.render();
+    if (j.fallback && this.value) toast('選んだAIモデル（' + this.label(this.value) + '）が使えなかったため、' + j.model + ' で処理しました', 4500);
+  },
+};
 $('#btnHelp').addEventListener('click', async () => {
   openSheet('sheetHelp');
   $('#sheetHelp .sheet-body').scrollTop = 0;
   if (!state.serverVersion) {
-    try { const j = await apiGet({ action: 'ping' }); setServerVersion(j.version || '不明（GASを更新してください）'); }
+    try {
+      const j = await apiGet({ action: 'ping' });
+      setServerVersion(j.version || '不明（GASを更新してください）');
+      if (j.defaultModel) { Model.serverDefault = j.defaultModel; Model.render(); }
+    }
     catch (_) { setServerVersion('接続できません'); }
   }
 });
@@ -2244,6 +2322,7 @@ async function submitPost() {
     join_method: d.join,
     visibility: d.vis,
     media: d.media ? { data: d.media.data, mimeType: d.media.mimeType } : null,
+    model: Model.value,   // '' = 自動（サーバー側で汎用の最新モデル）
   };
   const msgs = [editing ? 'Geminiが修正内容をチェック中...' : 'Geminiが投稿をチェック中...', 'キャッチコピーを考えています...'];
   if (d.media) msgs.push(d.media.kind === 'video' ? '動画をアップロード中...' : '写真をアップロード中...');
@@ -2252,6 +2331,7 @@ async function submitPost() {
   try {
     const j = await apiPost(body);
     hideLoading();
+    Model.applyResult(j);
     try { localStorage.setItem(LS_SNS, JSON.stringify(sns)); } catch (_) {}
     state.draft = null; clearPickMarker(); closeSheets();
     state.events = [j.event, ...state.events.filter(x => x.id !== j.event.id)];
@@ -2290,6 +2370,7 @@ $('#btnRefresh').addEventListener('click', async () => {
 (async function boot() {
   $('#verBadge').textContent = APP_VERSION;
   $$('.ver-app').forEach(e => e.textContent = APP_VERSION);
+  Model.init();
   initMap();
   renderFilters();
   renderUser();

@@ -39,7 +39,7 @@
 | プロパティ | 値 | 必須 |
 |---|---|---|
 | `GEMINI_API_KEY` | コピーしたキー | 必須 |
-| `GEMINI_MODEL` | 例：`gemini-3.8-flash`（未設定ならこれ） | 任意 |
+| `GEMINI_MODEL` | 画面で「自動モード」の時に使うモデル（例：`gemini-4-hydrogen`）。未設定なら汎用の最新モデル | 任意 |
 | `GEMINI_TTS_MODEL` | 読み上げ用。未設定なら `gemini-2.5-flash-preview-tts` | 任意 |
 | `GEMINI_TTS_VOICE` | 読み上げの声。未設定なら `Kore` | 任意 |
 | `APP_URL` | メールに載せるアプリのURL（未設定なら `https://kenken6291.github.io/ima-coco/`） | 任意 |
@@ -49,7 +49,9 @@
 3. エディタで `testGemini` を実行し、ログに `"safe": true` と絵文字・キャッチコピーが出ればOK。
 4. エディタで `testMail` を実行し、自分のGmailに仮パスワードのテストメールが届けばOK。
 
-> 既定モデルは `gemini-3.8-flash` です。無料枠の上限に当たる場合は `gemini-3.5-flash-lite` などに切り替えてください。モデルを変えるときはコードではなく `GEMINI_MODEL` を書き換えるだけで済みます。
+> AIモデルは画面（投稿画面の最後のステップ／使い方）で選べます：自動モード（汎用の最新）・4 Hydrogen・4 Neon・4 Carbon・4 Argon・3.8 Flash・3.5 Flash。
+> 自動モードは `GEMINI_MODEL` → 汎用の最新（`gemini-flash-latest` → `gemini-4-hydrogen` → `gemini-3.8-flash`）の順で決まります。
+> 選んだモデルが使えない（廃止・未公開・名前違い）時は、汎用の最新モデルへ自動で切り替えて処理します。
 
 ---
 
