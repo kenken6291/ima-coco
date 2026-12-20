@@ -333,6 +333,22 @@
   <div class="sheet-body px-5 pt-3">
     <!-- STEP 1 場所・種別 -->
     <div class="step" data-step="1">
+      <div id="photoReadBox" class="model-box mb-4" style="border-color:var(--flare);background:#FFF5F7">
+        <p class="font-bold text-sm mb-1"><i class="fa-solid fa-wand-magic-sparkles mr-1 text-flare"></i>写真から読み取って入力</p>
+        <p class="text-[11px] text-ink/70 mb-2">チラシ・ポスター・案内・SNSの画面などを撮ると、Geminiがタイトル・内容・日時・場所などを読み取って入れます。</p>
+        <div class="grid grid-cols-2 gap-2">
+          <label class="sticker bg-white rounded-xl py-2.5 text-sm font-bold text-center cursor-pointer">
+            <i class="fa-solid fa-camera mr-1"></i>撮って読み取る
+            <input id="readCamera" type="file" accept="image/*" capture="environment" class="hidden">
+          </label>
+          <label class="sticker bg-white rounded-xl py-2.5 text-sm font-bold text-center cursor-pointer">
+            <i class="fa-solid fa-images mr-1"></i>写真を選ぶ
+            <input id="readLibrary" type="file" accept="image/*" class="hidden">
+          </label>
+        </div>
+        <label class="flex items-center gap-2 text-xs font-bold mt-2"><input id="readUseMedia" type="checkbox" checked> この写真を投稿の写真にも使う</label>
+        <div id="readResult" class="hidden text-xs mt-2 bg-white border-2 border-ink rounded-xl p-2 leading-relaxed"></div>
+      </div>
       <label class="label" for="placeQ">場所を探す</label>
       <div class="flex gap-2 mb-1">
         <input id="placeQ" class="field" maxlength="500" placeholder="住所・地名・緯度経度・GoogleマップのURL" enterkeyhint="search">
@@ -517,6 +533,7 @@
     <ol>
       <li>右下の「今ココ！」を押す（地図を長押しするとその場所で始まります）。</li>
       <li>場所と種別 → 内容と写真 → 開催日時 → 公開範囲と募集 の4ステップで入力します。</li>
+      <li>チラシ・ポスター・案内などがあれば、最初の画面の「写真から読み取って入力」で撮影するだけで、Geminiがタイトル・内容・日時・場所・参加費などを読み取って入れてくれます（読み間違いがないか確認してから投稿してください）。</li>
       <li>投稿はAI（Gemini）がチェックしてから地図に載ります。修正・削除はピンの詳細かマイページから。</li>
     </ol>
 
@@ -643,7 +660,7 @@
 /* =========================================================
  * 設定：GASのウェブアプリURL
  * ========================================================= */
-const APP_VERSION = 'v2.3.0';   // 画面のバージョン（GAS側の APP_VERSION とそろえる）
+const APP_VERSION = 'v2.4.0';   // 画面のバージョン（GAS側の APP_VERSION とそろえる）
 const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxxQSPk7DVxkqxCOg-7ptiq7kYNumIdaHkaRwnPsbxf7Tv8diDNPvlFXrtepWp2gKb5qw/exec';
 
 /* =========================================================
@@ -2023,6 +2040,7 @@ function openEdit(ev) {
 function resetPostForm() {
   ['#pTitle', '#pDesc', '#pAddress', '#placeQ', '#capFree', '#feeFree', '#condFree', '#expCustom', '#startAt', '#endAt'].forEach(s => $(s).value = '');
   $('#placeResults').innerHTML = '';
+  $('#readResult').innerHTML = ''; $('#readResult').classList.add('hidden');
   $('#locText').textContent = '📍 位置：未設定';
   $('#pTitleCount').textContent = '0'; $('#pDescCount').textContent = '0';
   $('#mediaPreview').innerHTML = ''; $('#mediaPreview').classList.add('hidden');
@@ -2325,6 +2343,83 @@ function renderMediaPreview() {
 }
 $('#fileCamera').addEventListener('change', onFile);
 $('#fileLibrary').addEventListener('change', onFile);
+
+/* 写真から読み取り */
+async function onReadPhoto(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file || !state.draft) return;
+  let img;
+  try { img = await compressImage(file, 1600, 0.85); } catch (err) { toast(err.message, 4000); return; }
+  showLoading(['Geminiが写真を読み取っています...', 'タイトルと内容をまとめています...', '日時と場所を探しています...']);
+  try {
+    const j = await apiPost({ action: 'extractFromPhoto', token: state.auth.token, image: { data: img.data, mimeType: img.mimeType }, model: Model.value, thinking: Model.thinking });
+    hideLoading();
+    Model.applyResult(j);
+    applyPhotoResult(j.result, img);
+  } catch (err) {
+    hideLoading();
+    if (handleAuthError(err, () => openSheet('sheetPost'))) return;
+    toast(err.message, 5000);
+  }
+}
+function applyPhotoResult(r, img) {
+  const d = state.draft, filled = [];
+  if (!r || !r.found) {
+    toast('イベントの情報が見つかりませんでした。チラシや案内が写った写真でお試しください', 4500);
+    return;
+  }
+  if (r.title) { $('#pTitle').value = r.title; $('#pTitleCount').textContent = r.title.length; filled.push('タイトル'); }
+  if (r.description) { $('#pDesc').value = r.description; $('#pDescCount').textContent = r.description.length; filled.push('ひとこと'); }
+  if (r.category) { d.category = r.category; renderCatGrid(); filled.push('種別'); }
+  const place = r.place_name || r.address;
+  if (r.lat != null && r.lng != null) {
+    setDraftLocation(L.latLng(r.lat, r.lng), place || r.geoTitle);
+    filled.push('場所');
+  } else if (place) {
+    $('#pAddress').value = place;
+    $('#placeQ').value = r.address || r.place_name;
+  }
+  const s = r.start ? new Date(r.start) : null, en = r.end ? new Date(r.end) : null;
+  if (s && !isNaN(s)) {
+    $('#startAt').value = toLocalInput(s);
+    const e2 = en && !isNaN(en) && en > s ? en : new Date(s.getTime() + 3 * 3600000);
+    $('#endAt').value = toLocalInput(e2);
+    d.exp = 'end';
+    filled.push('開催日時' + (en && en > s ? '' : '（終了は3時間後に仮設定）'));
+  }
+  if (r.capacity) {
+    if (CAP_VALUES.includes(r.capacity)) { d.capacity = r.capacity; $('#capFree').value = ''; } else $('#capFree').value = r.capacity.slice(0, 40);
+    filled.push('募集人数');
+  }
+  if (r.fee) {
+    if (FEE_VALUES.includes(r.fee)) { d.fee = r.fee; $('#feeFree').value = ''; } else $('#feeFree').value = r.fee.slice(0, 40);
+    filled.push('参加費');
+  }
+  if (r.conditions) { $('#condFree').value = r.conditions.slice(0, 40); filled.push('参加条件'); }
+  const sns = r.sns || {}, cur = readSnsInputs();
+  const ids = { x: '#snsX', instagram: '#snsIg', line: '#snsLine', facebook: '#snsFb', other: '#snsOther' };
+  let snsHit = false;
+  Object.keys(ids).forEach(k => { if (sns[k] && !cur[k]) { $(ids[k]).value = sns[k]; snsHit = true; } });
+  if (snsHit) filled.push('連絡先SNS');
+  if ($('#readUseMedia').checked) {
+    d.media = { ...img, data: img.data };
+    d.removeMedia = false;
+    renderMediaPreview();
+    filled.push('写真');
+  }
+  syncChips(); updateNav();
+  const box = $('#readResult');
+  box.innerHTML = `<p class="font-bold"><i class="fa-solid fa-circle-check text-mint mr-1"></i>読み取って入れました：${esc(filled.join('、') || 'なし')}</p>`
+    + (r.lat == null && place ? `<p class="text-flare font-bold mt-1">場所「${esc(place)}」の位置が見つかりませんでした。下の「場所を探す」か「地図で選ぶ」で設定してください。</p>` : '')
+    + (!place && r.lat == null ? '<p class="text-ink/70 mt-1">場所は書かれていませんでした。下で設定してください。</p>' : '')
+    + (r.note ? `<p class="text-ink/70 mt-1">💡 ${esc(r.note)}</p>` : '')
+    + '<p class="text-ink/60 mt-1">読み間違いがあるかもしれません。各ステップで内容を確認してください。</p>';
+  box.classList.remove('hidden');
+  toast('写真から読み取りました。内容を確認してください', 3000);
+}
+$('#readCamera').addEventListener('change', onReadPhoto);
+$('#readLibrary').addEventListener('change', onReadPhoto);
 
 /* ステップ */
 const STEP_LABELS = { 1: '1／4　場所と種別', 2: '2／4　内容と写真', 3: '3／4　開催日時と表示期限', 4: '4／4　公開範囲・募集・連絡先' };

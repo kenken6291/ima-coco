@@ -25,7 +25,7 @@
  * 初回・列追加時: setup() を実行 → ウェブアプリとしてデプロイ（新しいバージョン）
  */
 
-const APP_VERSION = 'v2.3.0';      // index.html の APP_VERSION とそろえる
+const APP_VERSION = 'v2.4.0';      // index.html の APP_VERSION とそろえる
 const AGREE_VERSION = '2026-11';    // 同意文の版（文言を変えたら更新）
 const AGREE_ITEMS = ['notice', 'disclaimer', 'self', 'parties'];
 
@@ -53,6 +53,7 @@ const CONFIG = {
   GEMINI_TTS_VOICE_DEFAULT: 'Kore',
   TTS_MAX_CHARS: 600,
   TTS_LIMIT_PER_10MIN: 30,
+  PHOTO_READ_LIMIT_PER_10MIN: 15,  // 写真からの読み取り回数の上限（1人あたり）
   MAX_SHARES: 50,               // 公開相手の最大人数
   SHARE_ADD_LIMIT_PER_10MIN: 20,
   APP_URL_DEFAULT: 'https://kenken6291.github.io/ima-coco/',
@@ -256,6 +257,8 @@ function doPost(e) {
       case 'deleteShare': return json_(deleteShare_(body));
       // 読み上げ
       case 'tts': return json_(tts_(body));
+      // 写真からイベント内容を読み取る
+      case 'extractFromPhoto': return json_(extractFromPhoto_(body));
       // 参加表明
       case 'getParticipants': return json_(getParticipants_(body));
       case 'saveParticipant': return json_(saveParticipant_(body));
@@ -1620,6 +1623,111 @@ function callGeminiWithFallback_(requested, key, payload) {
 function modelInfo_(ai) {
   if (!ai || !ai.usedModel) return {};
   return { model: ai.usedModel, requestedModel: ai.requestedModel, thinking: ai.thinking || '', fallback: ai.usedModel !== ai.requestedModel };
+}
+
+/* =========================================================
+ * 写真（チラシ・ポスター・案内・看板・SNS画面など）からイベント内容を読み取る
+ *   読み取るだけで保存はしない。投稿時はこれまでどおりAIチェックを通る
+ * ========================================================= */
+function extractFromPhoto_(b) {
+  const user = authUser_(b.token);
+  const img = b.image || {};
+  const mime = String(img.mimeType || '');
+  if (!img.data || !/^image\/(jpeg|png|webp|heic|heif)$/.test(mime)) throw apiError_('写真（JPEG/PNG）を選んでください');
+  if (Math.floor(String(img.data).length * 3 / 4) > 8 * 1024 * 1024) throw apiError_('写真が大きすぎます');
+  const cache = CacheService.getScriptCache();
+  const rk = 'photo_' + user.user_id;
+  const n = Number(cache.get(rk) || 0);
+  if (n >= CONFIG.PHOTO_READ_LIMIT_PER_10MIN) throw apiError_('読み取りが続いています。少し時間をおいてください');
+  cache.put(rk, String(n + 1), 600);
+
+  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!key) throw apiError_('サーバー設定エラー：GEMINI_API_KEY が未設定です');
+  const now = new Date();
+  const today = Utilities.formatDate(now, 'Asia/Tokyo', "yyyy-MM-dd'T'HH:mm (EEE)");
+  const catList = Object.keys(CATEGORIES).map(k => k + '=' + CATEGORIES[k].label).join(', ');
+  const prompt = [
+    'あなたはイベント告知の読み取りアシスタントです。添付の写真（チラシ・ポスター・案内状・看板・SNSの画面・現地の様子など）から、',
+    '地図アプリ「今CoCo」に登録するイベント情報を読み取り、JSONで返してください。',
+    '現在の日本時間：' + today,
+    '',
+    '【ルール】',
+    '・写真に書かれていること・写っていることだけを使う。書かれていない項目は空文字にする（推測で作らない）。',
+    '・title：イベント名。40文字以内。書かれていなければ写真の内容から短く要約（例：河原でBBQ）。',
+    '・description：内容・持ち物・集合場所・注意事項などを、読みやすい日本語で300文字以内にまとめる。',
+    '・category：次のIDから最も近いもの1つ → ' + catList,
+    '・place_name：会場名・場所名（例：二子玉川河川敷）。address：住所（都道府県から。書かれている範囲で）。',
+    '・start / end：開始・終了日時を "YYYY-MM-DDTHH:mm"（日本時間）で。年が書かれていなければ現在日時以降で最も近い日付。',
+    '  時刻が書かれていなければ空文字。終了が書かれていなければ空文字。',
+    '・capacity：募集人数・定員（例：先着20名）。fee：参加費（例：1,000円、無料）。conditions：参加条件・対象（例：小学生以上）。各40文字以内。',
+    '・sns：写真に書かれているURLやSNSアカウントのみ。x と instagram は @なしのID、line / facebook / other は https から始まるURL。',
+    '・found：イベントに関する情報が読み取れたら true、関係のない写真なら false。',
+    '・note：読み取りで自信がない点や、確認してほしい点を1〜2文で（なければ空文字）。',
+  ].join('\n');
+
+  const str = { type: 'STRING' };
+  const payload = {
+    contents: [{ role: 'user', parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: String(img.data) } }] }],
+    generationConfig: {
+      thinkingConfig: { thinkingLevel: normThinking_(b.thinking) },
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          found: { type: 'BOOLEAN' },
+          title: str, description: str, category: str,
+          place_name: str, address: str, start: str, end: str,
+          capacity: str, fee: str, conditions: str,
+          sns: { type: 'OBJECT', properties: { x: str, instagram: str, line: str, facebook: str, other: str } },
+          note: str,
+        },
+        required: ['found', 'title', 'description', 'category', 'place_name', 'address', 'start', 'end'],
+      },
+    },
+  };
+
+  const res = callGeminiWithFallback_(b.model, key, payload);
+  if (res.code !== 200) {
+    console.error('Gemini photo error', res.usedModel, res.code, res.text);
+    if (res.code === 429) throw apiError_('AIが混み合っています。1分ほど待ってからお試しください');
+    throw apiError_('写真を読み取れませんでした（' + res.code + '）。少し待ってお試しください');
+  }
+  const data = parseJson_(res.text, {}) || {};
+  const cand = data.candidates && data.candidates[0];
+  if (!cand || cand.finishReason === 'SAFETY' || cand.finishReason === 'PROHIBITED_CONTENT') throw apiError_('この写真は読み取れません');
+  const text = ((cand.content && cand.content.parts) || []).filter(x => !x.thought).map(x => x.text || '').join('');
+  const r = parseJson_(text.replace(/```json|```/g, '').trim(), null);
+  if (!r) throw apiError_('AIの応答を読み取れませんでした。もう一度お試しください');
+
+  const dt = v => { v = clean_(v, 20); return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) ? v : ''; };
+  const sns = r.sns || {};
+  const out = {
+    found: r.found !== false,
+    title: clean_(r.title, 40),
+    description: clean_(r.description, 500),
+    category: CATEGORIES[String(r.category)] ? String(r.category) : '',
+    place_name: clean_(r.place_name, 100),
+    address: clean_(r.address, 100),
+    start: dt(r.start), end: dt(r.end),
+    capacity: clean_(r.capacity, 40), fee: clean_(r.fee, 40), conditions: clean_(r.conditions, 40),
+    sns: {
+      x: clean_(sns.x, 60).replace(/^@/, ''), instagram: clean_(sns.instagram, 60).replace(/^@/, ''),
+      line: /^https:\/\//.test(String(sns.line || '')) ? clean_(sns.line, 200) : '',
+      facebook: /^https:\/\//.test(String(sns.facebook || '')) ? clean_(sns.facebook, 200) : '',
+      other: /^https:\/\//.test(String(sns.other || '')) ? clean_(sns.other, 200) : '',
+    },
+    note: clean_(r.note, 120),
+    lat: null, lng: null, geoTitle: '',
+  };
+  // 住所 → 会場名の順で緯度経度を探す
+  [out.address, out.place_name].filter(Boolean).some(q => {
+    try {
+      const g = geocode_(q);
+      if (g.length) { out.lat = g[0].lat; out.lng = g[0].lng; out.geoTitle = g[0].title; return true; }
+    } catch (_) {}
+    return false;
+  });
+  return Object.assign({ ok: true, result: out }, { model: res.usedModel, requestedModel: res.requestedModel, fallback: res.usedModel !== res.requestedModel });
 }
 
 /* =========================================================
