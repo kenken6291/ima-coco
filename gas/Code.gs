@@ -25,7 +25,7 @@
  * 初回・列追加時: setup() を実行 → ウェブアプリとしてデプロイ（新しいバージョン）
  */
 
-const APP_VERSION = 'v2.2.0';      // index.html の APP_VERSION とそろえる
+const APP_VERSION = 'v2.3.0';      // index.html の APP_VERSION とそろえる
 const AGREE_VERSION = '2026-11';    // 同意文の版（文言を変えたら更新）
 const AGREE_ITEMS = ['notice', 'disclaimer', 'self', 'parties'];
 
@@ -33,10 +33,16 @@ const AGREE_ITEMS = ['notice', 'disclaimer', 'self', 'parties'];
 //   gemini-flash-latest : Googleが常に最新の汎用モデルへ自動で差し替えるエイリアス
 //   gemini-4-hydrogen   : 2026年11月時点の汎用最新モデル（日々の暮らしをサポート）
 //   gemini-3.8-flash    : 最終的な保険
-const FALLBACK_GEMINI_MODELS = ['gemini-flash-latest', 'gemini-4-hydrogen', 'gemini-3.8-flash'];
+// 先頭が既定（日々の暮らしをサポート＝Helium）。使えない時は順に切り替える
+const FALLBACK_GEMINI_MODELS = ['gemini-helium', 'gemini-4-neon', 'gemini-3.8-flash', 'gemini-flash-latest'];
+// 思考レベル：low=高速かつ効率的（既定） / medium=バランス / high=徹底的に
+const THINKING_LEVELS = ['low', 'medium', 'high'];
+const DEFAULT_THINKING = 'low';
+function normThinking_(v) { v = String(v || '').toLowerCase(); return THINKING_LEVELS.indexOf(v) >= 0 ? v : DEFAULT_THINKING; }
 const GEMINI_MODEL_PATTERN = /^gemini-[a-z0-9][a-z0-9.\-]{0,60}$/;
 const GEMINI_RETRY_CODES = [429, 500, 503];
 const GEMINI_MAX_ATTEMPTS = 3;
+const GEMINI_DEADLINE_MS = 60000;   // AIチェック全体でこれ以上は再試行・モデル切替をしない
 
 const CONFIG = {
   SHEET_EVENTS: 'events',
@@ -215,7 +221,7 @@ function doGet(e) {
       case 'resolveMapUrl':
         return json_(Object.assign({ ok: true }, resolveMapUrl_(p.url)));
       case 'ping':
-        return json_({ ok: true, app: '今CoCo', version: APP_VERSION, defaultModel: resolveGeminiModel_(''), fallbackModels: FALLBACK_GEMINI_MODELS, time: new Date().toISOString() });
+        return json_({ ok: true, app: '今CoCo', version: APP_VERSION, defaultModel: resolveGeminiModel_(''), defaultThinking: DEFAULT_THINKING, fallbackModels: FALLBACK_GEMINI_MODELS, time: new Date().toISOString() });
       default:
         return json_({ ok: false, error: '不明なactionです: ' + action });
     }
@@ -998,6 +1004,16 @@ function eventFields_(p, ai, geo) {
   };
 }
 
+/** AIチェックの対象（文章・連絡先）が前回から変わったか */
+function contentChanged_(ev, p) {
+  const t = v => String(v == null ? '' : v).trim();
+  const oldSns = parseJson_(ev.sns, []).map(x => t(x && x.url)).join(' ');
+  const newSns = (p.sns || []).map(x => t(x.url)).join(' ');
+  return t(ev.title) !== t(p.title) || t(ev.description) !== t(p.description) || t(ev.category) !== t(p.category)
+    || t(ev.capacity) !== t(p.capacity) || t(ev.fee) !== t(p.fee) || t(ev.conditions) !== t(p.conditions)
+    || oldSns !== newSns || (t(p.address) !== '' && t(p.address) !== t(ev.address));
+}
+
 function reviewInput_(p, media) {
   return {
     title: p.title, description: p.description, category: p.category,
@@ -1025,7 +1041,7 @@ function createEvent_(b) {
   const media = mediaInput_(b);
 
   // 1) Gemini モデレーション & 生成
-  const ai = geminiReview_(reviewInput_(p, media), b.model);
+  const ai = geminiReview_(reviewInput_(p, media), b.model, b.thinking);
   if (!ai.safe) {
     return { ok: false, moderation: true, error: 'この内容は投稿できません：' + (ai.reason || 'ガイドラインに抵触する可能性があります') };
   }
@@ -1069,13 +1085,18 @@ function updateEvent_(b) {
     if (String(ev.user_id) !== user.user_id) throw apiError_('自分の投稿だけ修正できます');
     if (String(ev.status) !== 'active' || ms_(ev.expires_at) <= Date.now()) throw apiError_('終了した投稿は修正できません');
   };
-  checkOwner_(findEv_());
+  const before = findEv_();
+  checkOwner_(before);
 
   const p = parseEventInput_(b);
   const media = mediaInput_(b);
   const removeMedia = b.removeMedia === true && !media;
 
-  const ai = geminiReview_(reviewInput_(p, media), b.model);
+  // 文章・写真が変わっていない修正（公開範囲・日時・場所・受付方法だけ等）はAIチェックを省いてすぐ保存
+  const ai = (!media && !contentChanged_(before, p))
+    ? { safe: true, reason: '', emoji: String(before.icon || ''), summary: String(before.summary || ''),
+        hashtags: String(before.hashtags || '').split(/\s+/).filter(Boolean) }
+    : geminiReview_(reviewInput_(p, media), b.model, b.thinking);
   if (!ai.safe) {
     return { ok: false, moderation: true, error: 'この内容には修正できません：' + (ai.reason || 'ガイドラインに抵触する可能性があります') };
   }
@@ -1542,7 +1563,7 @@ function resolveGeminiModel_(requested) {
 }
 
 /** 1モデルを呼び出す。混雑(429/500/503)時は待ち時間を伸ばしながら再試行 */
-function callGeminiModel_(model, key, payload) {
+function callGeminiModel_(model, key, payload, deadline) {
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
   const opt = {
     method: 'post',
@@ -1558,6 +1579,7 @@ function callGeminiModel_(model, key, payload) {
     text = res.getContentText();
     if (code === 200) break;
     if (GEMINI_RETRY_CODES.indexOf(code) < 0 || attempt === GEMINI_MAX_ATTEMPTS) break;
+    if (deadline && Date.now() + 1500 * attempt > deadline) break;   // 時間切れなら再試行しない
     Utilities.sleep(1500 * attempt);
   }
   return { code: code, text: text };
@@ -1577,25 +1599,33 @@ function callGeminiWithFallback_(requested, key, payload) {
   const first = resolveGeminiModel_(requested);
   const candidates = [first].concat(FALLBACK_GEMINI_MODELS.filter(m => m !== first));
   let r = { code: 0, text: '' }, used = first;
+  const deadline = Date.now() + GEMINI_DEADLINE_MS;
   for (let i = 0; i < candidates.length; i++) {
+    if (i > 0 && Date.now() > deadline) break;
     used = candidates[i];
-    r = callGeminiModel_(used, key, payload);
+    r = callGeminiModel_(used, key, payload, deadline);
+    if (r.code === 400 && /thinking/i.test(r.text) && payload.generationConfig && payload.generationConfig.thinkingConfig) {
+      // このモデルが思考レベルに対応していない時は、思考レベルなしでもう一度
+      console.warn('「' + used + '」は思考レベル指定に未対応のため、指定なしで再試行します');
+      const p2 = JSON.parse(JSON.stringify(payload)); delete p2.generationConfig.thinkingConfig;
+      r = callGeminiModel_(used, key, p2, deadline);
+    }
     if (!isModelNotFound_(r.code, r.text)) break;
     console.warn('Geminiモデル「' + used + '」が使えないため次の候補に切り替えます');
   }
-  return { code: r.code, text: r.text, usedModel: used, requestedModel: first };
+  return { code: r.code, text: r.text, usedModel: used, requestedModel: first, thinking: payload.generationConfig && payload.generationConfig.thinkingConfig ? payload.generationConfig.thinkingConfig.thinkingLevel : '' };
 }
 
 /** 応答に付けるモデル情報 */
 function modelInfo_(ai) {
   if (!ai || !ai.usedModel) return {};
-  return { model: ai.usedModel, requestedModel: ai.requestedModel, fallback: ai.usedModel !== ai.requestedModel };
+  return { model: ai.usedModel, requestedModel: ai.requestedModel, thinking: ai.thinking || '', fallback: ai.usedModel !== ai.requestedModel };
 }
 
 /* =========================================================
  * Gemini API（モデレーション・キャッチコピー生成）
  * ========================================================= */
-function geminiReview_(p, requestedModel) {
+function geminiReview_(p, requestedModel, thinking) {
   const props = PropertiesService.getScriptProperties();
   const key = props.getProperty('GEMINI_API_KEY');
   if (!key) throw apiError_('サーバー設定エラー：GEMINI_API_KEY が未設定です');
@@ -1635,7 +1665,7 @@ function geminiReview_(p, requestedModel) {
   const payload = {
     contents: [{ role: 'user', parts: parts }],
     generationConfig: {
-      temperature: 0.4,
+      thinkingConfig: { thinkingLevel: normThinking_(thinking) },
       responseMimeType: 'application/json',
       responseSchema: {
         type: 'OBJECT',
@@ -1702,6 +1732,7 @@ function geminiReview_(p, requestedModel) {
     hashtags: hashtags,
     usedModel: res.usedModel,
     requestedModel: res.requestedModel,
+    thinking: res.thinking,
   };
 }
 

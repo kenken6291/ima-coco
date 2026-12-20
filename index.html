@@ -483,7 +483,9 @@
       <div class="model-box mb-4">
         <label class="label" for="postModel"><i class="fa-solid fa-robot"></i> チェックに使うAIモデル</label>
         <select id="postModel" class="field field-sm model-select"></select>
-        <p class="model-hint">選んだモデルが使えない時は、汎用の最新モデルに自動で切り替わります</p>
+        <label class="label mt-2" for="postThinking"><i class="fa-solid fa-brain"></i> 思考レベル</label>
+        <select id="postThinking" class="field field-sm think-select"></select>
+        <p class="model-hint">選んだモデルが使えない時は、汎用の最新モデルに自動で切り替わります。思考レベルを上げるとチェックに時間がかかります。</p>
       </div>
     </div>
   </div>
@@ -555,10 +557,12 @@
     <p>詳細の「読み上げ」で内容を音声で聞けます（ログイン中はAI音声、それ以外は端末の音声）。</p>
 
     <h3>🤖 AIモデル（Gemini）</h3>
-    <p>投稿のチェックとキャッチコピー作りに使うAIを選べます。ふだんは「自動モード」でOKです。</p>
+    <p>投稿のチェックとキャッチコピー作りに使うAIを選べます。ふだんは「日々の暮らしをサポート」＋思考レベル「低」でOKです。</p>
     <div class="model-box mt-2">
       <label class="label" for="helpModel">使うAIモデル</label>
       <select id="helpModel" class="field field-sm model-select"></select>
+      <label class="label mt-2" for="helpThinking">思考レベル</label>
+      <select id="helpThinking" class="field field-sm think-select"></select>
       <p class="model-hint">選んだモデルが使えない時は、汎用の最新モデルに自動で切り替わります。選択はこの端末に保存されます。</p>
     </div>
 
@@ -639,7 +643,7 @@
 /* =========================================================
  * 設定：GASのウェブアプリURL
  * ========================================================= */
-const APP_VERSION = 'v2.2.0';   // 画面のバージョン（GAS側の APP_VERSION とそろえる）
+const APP_VERSION = 'v2.3.0';   // 画面のバージョン（GAS側の APP_VERSION とそろえる）
 const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxxQSPk7DVxkqxCOg-7ptiq7kYNumIdaHkaRwnPsbxf7Tv8diDNPvlFXrtepWp2gKb5qw/exec';
 
 /* =========================================================
@@ -648,14 +652,19 @@ const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxxQSPk7DVxkqxCOg-7
  *   GAS側で汎用の最新モデルへ自動で切り替わる
  * ========================================================= */
 const GEMINI_MODEL_OPTIONS = [
-  { value: '',                  label: '自動モード（汎用の最新）' },
-  { value: 'gemini-4-hydrogen', label: '4 Hydrogen（日々の暮らしをサポート）' },
-  { value: 'gemini-4-neon',     label: '4 Neon（Deeper analysis）' },
-  { value: 'gemini-4-carbon',   label: '4 Carbon（Code & complex work）' },
-  { value: 'gemini-4-argon',    label: '4 Argon' },
-  { value: 'gemini-3.8-flash',  label: '3.8 Flash' },
-  { value: 'gemini-3.5-flash',  label: '3.5 Flash' },
+  { value: '',                label: '自動モード（ユーザーのニーズに適応）' },
+  { value: 'gemini-helium',   label: '日々の暮らしをサポート（Helium・New）' },
+  { value: 'gemini-4-neon',   label: '詳細な分析（Neon）' },
+  { value: 'gemini-4-carbon', label: 'コードと複雑な作業（Carbon）' },
 ];
+const DEFAULT_MODEL = 'gemini-helium';
+// 思考レベル（Gemini APIの thinkingLevel）
+const THINKING_OPTIONS = [
+  { value: 'low',    label: '低（高速かつ効率的）' },
+  { value: 'medium', label: '標準（バランスを取って詳しく）' },
+  { value: 'high',   label: '高（徹底的に詳しく）' },
+];
+const DEFAULT_THINKING = 'low';
 
 const CATS = [
   { id: 'camp',       label: 'キャンプ',   icon: '⛺', color: '#2BB673' },
@@ -679,7 +688,8 @@ const AREAS = ['北海道', '東北', '関東', '中部', '近畿', '中国', '�
 const SNS_ICONS = { x: 'fa-brands fa-x-twitter', instagram: 'fa-brands fa-instagram', line: 'fa-brands fa-line', facebook: 'fa-brands fa-facebook', other: 'fa-solid fa-link' };
 const LS_KEY = 'imacoco_auth_v2';
 const LS_SNS = 'imacoco_sns_v1';
-const LS_MODEL = 'imacoco_gemini_model_v1';
+const LS_MODEL = 'imacoco_gemini_model_v2';
+const LS_THINKING = 'imacoco_gemini_thinking_v1';
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
 const MAX_PEOPLE = 20;
 const DAY = 86400000;
@@ -761,12 +771,24 @@ async function apiGet(params) {
   const url = GAS_API_URL + '?' + new URLSearchParams({ ...params, _: Date.now() });
   return handleRes(await fetch(url, { method: 'GET', redirect: 'follow' }));
 }
+const API_TIMEOUT_MS = 150000;   // これ以上待っても応答がなければ打ち切る（GAS側はAIチェックを60秒で切り上げ）
 async function apiPost(body) {
-  return handleRes(await fetch(GAS_API_URL, {
-    method: 'POST', redirect: 'follow',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(body),
-  }));
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), API_TIMEOUT_MS);
+  try {
+    return handleRes(await fetch(GAS_API_URL, {
+      method: 'POST', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body),
+      signal: ctl.signal,
+    }));
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      const e = new Error('サーバーの応答がありません。保存できている場合があるので、地図やマイページで確認してからもう一度お試しください');
+      e.timeout = true; throw e;
+    }
+    throw err;
+  } finally { clearTimeout(timer); }
 }
 function handleAuthError(err, retry) {
   const code = err.data?.code;
@@ -1827,35 +1849,51 @@ function setServerVersion(v) {
 
 /* ---------- Geminiモデル選択 ---------- */
 const Model = {
-  value: '',          // '' = 自動
+  value: DEFAULT_MODEL,      // '' = 自動
+  thinking: DEFAULT_THINKING,
   serverDefault: '',  // 自動のときにサーバーが使うモデル
   lastUsed: '',       // 直近の投稿で実際に使われたモデル
   label(v) { const o = GEMINI_MODEL_OPTIONS.find(x => x.value === v); return o ? o.label : v; },
+  thinkLabel(v) { const o = THINKING_OPTIONS.find(x => x.value === v); return o ? o.label : v; },
   init() {
-    let saved = null;
-    try { saved = localStorage.getItem(LS_MODEL); } catch (_) {}
+    let saved = null, savedT = null;
+    try { saved = localStorage.getItem(LS_MODEL); savedT = localStorage.getItem(LS_THINKING); } catch (_) {}
     if (saved !== null && GEMINI_MODEL_OPTIONS.some(o => o.value === saved)) this.value = saved;
+    if (savedT !== null && THINKING_OPTIONS.some(o => o.value === savedT)) this.thinking = savedT;
     $$('.model-select').forEach(sel => {
       sel.innerHTML = GEMINI_MODEL_OPTIONS.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
       sel.value = this.value;
       sel.addEventListener('change', () => this.set(sel.value, true));
     });
+    $$('.think-select').forEach(sel => {
+      sel.innerHTML = THINKING_OPTIONS.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+      sel.value = this.thinking;
+      sel.addEventListener('change', () => this.setThinking(sel.value, true));
+    });
     this.render();
   },
   set(v, notify) {
-    this.value = GEMINI_MODEL_OPTIONS.some(o => o.value === v) ? v : '';
+    this.value = GEMINI_MODEL_OPTIONS.some(o => o.value === v) ? v : DEFAULT_MODEL;
     try { localStorage.setItem(LS_MODEL, this.value); } catch (_) {}
     $$('.model-select').forEach(sel => { sel.value = this.value; });
     this.lastUsed = '';
     this.render();
     if (notify) toast('AIモデル：' + this.label(this.value), 1800);
   },
+  setThinking(v, notify) {
+    this.thinking = THINKING_OPTIONS.some(o => o.value === v) ? v : DEFAULT_THINKING;
+    try { localStorage.setItem(LS_THINKING, this.thinking); } catch (_) {}
+    $$('.think-select').forEach(sel => { sel.value = this.thinking; });
+    this.render();
+    if (notify) toast('思考レベル：' + this.thinkLabel(this.thinking), 1800);
+  },
   render() {
     const el = $('#verModel'); if (!el) return;
-    if (this.lastUsed) { el.textContent = this.lastUsed; return; }
-    el.textContent = this.value
+    const t = '・思考 ' + this.thinkLabel(this.thinking).replace(/（.*/, '');
+    if (this.lastUsed) { el.textContent = this.lastUsed + t; return; }
+    el.textContent = (this.value
       ? this.value
-      : '自動' + (this.serverDefault ? '（' + this.serverDefault + '）' : '');
+      : '自動' + (this.serverDefault ? '（' + this.serverDefault + '）' : '')) + t;
   },
   // 投稿結果のモデル情報を反映（使えずに切り替わったら知らせる）
   applyResult(j) {
@@ -2342,6 +2380,7 @@ async function submitPost() {
     visibility: d.vis,
     media: d.media ? { data: d.media.data, mimeType: d.media.mimeType } : null,
     model: Model.value,   // '' = 自動（サーバー側で汎用の最新モデル）
+    thinking: Model.thinking,
   };
   const msgs = [editing ? 'Geminiが修正内容をチェック中...' : 'Geminiが投稿をチェック中...', 'キャッチコピーを考えています...'];
   if (d.media) msgs.push(d.media.kind === 'video' ? '動画をアップロード中...' : '写真をアップロード中...');
@@ -2365,7 +2404,8 @@ async function submitPost() {
   } catch (err) {
     hideLoading();
     if (handleAuthError(err, () => openSheet('sheetPost'))) return;
-    toast(err.message, 5000);
+    toast(err.message, err.timeout ? 8000 : 5000);
+    if (err.timeout) loadEvents(true);
   }
 }
 
