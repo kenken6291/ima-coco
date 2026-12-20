@@ -25,7 +25,7 @@
  * 初回・列追加時: setup() を実行 → ウェブアプリとしてデプロイ（新しいバージョン）
  */
 
-const APP_VERSION = 'v2.1.0';      // index.html の APP_VERSION とそろえる
+const APP_VERSION = 'v2.2.0';      // index.html の APP_VERSION とそろえる
 const AGREE_VERSION = '2026-11';    // 同意文の版（文言を変えたら更新）
 const AGREE_ITEMS = ['notice', 'disclaimer', 'self', 'parties'];
 
@@ -654,7 +654,9 @@ function participantStats_(rows) {
   return stats;
 }
 
-function visOf_(r) { return String(r.visibility || '') === 'limited' ? 'limited' : 'public'; }
+/** 公開範囲: public=みんなに公開 / members=登録者まで（ログイン会員のみ） / limited=公開相手だけ */
+function normVis_(v) { v = String(v || ''); return (v === 'limited' || v === 'members') ? v : 'public'; }
+function visOf_(r) { return normVis_(r.visibility); }
 
 function parseJson_(v, fallback) {
   try { return v ? JSON.parse(String(v)) : fallback; } catch (_) { return fallback; }
@@ -945,7 +947,7 @@ function parseEventInput_(b) {
     expMs: Date.parse(String(b.expires_at || '')),
     sns: normalizeSns_(b.sns),
     joinMethod: b.join_method === 'direct' ? 'direct' : 'app',
-    visibility: b.visibility === 'limited' ? 'limited' : 'public',
+    visibility: normVis_(b.visibility),
   };
   if (!p.title) throw apiError_('タイトルを入力してください');
   if (!isFinite(p.lat) || !isFinite(p.lng) || Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) throw apiError_('場所が正しくありません');
@@ -1174,7 +1176,7 @@ function findEvent_(eventId) {
 function getParticipants_(b) {
   const user = authUser_(b.token);
   const ev = findEvent_(b.event_id);
-  if (!canView_(user, ev)) throw apiError_('このイベントは限定公開です');
+  if (!canView_(user, ev)) throw apiError_('このイベントはログインした会員（または公開相手）だけが見られます');
   return participantsView_(user, ev, readAll_(sheet_(CONFIG.SHEET_PARTICIPANTS)));
 }
 
@@ -1193,7 +1195,7 @@ function saveParticipant_(b) {
     const ev = findEvent_(eventId);
     if (String(ev.status) !== 'active' || ms_(ev.expires_at) <= Date.now()) throw apiError_('このイベントは掲載が終了しています');
     const isOwner = String(ev.user_id) === user.user_id;
-    if (!isOwner && !canView_(user, ev)) throw apiError_('このイベントは限定公開です');
+    if (!isOwner && !canView_(user, ev)) throw apiError_('このイベントはログインした会員（または公開相手）だけが見られます');
     const sh = sheet_(CONFIG.SHEET_PARTICIPANTS);
     const rows = readAll_(sh);
     const now = new Date().toISOString();
@@ -1256,7 +1258,8 @@ function deleteParticipant_(b) {
 }
 
 /* =========================================================
- * 公開範囲（みんなに公開／限定公開）
+ * 公開範囲（みんなに公開／登録者まで／限定公開）
+ *   登録者までのイベントは、ログインした会員なら誰でも見られる
  *   限定公開のイベントは、主催者と「公開相手リストで ON にした会員」だけが見られる
  * ========================================================= */
 /** owner が viewer に公開をONにしているか */
@@ -1268,10 +1271,13 @@ function canView_(user, ev, shareRows) {
   if (visOf_(ev) === 'public') return true;
   if (!user) return false;
   if (String(ev.user_id) === user.user_id) return true;
+  if (visOf_(ev) === 'members') return true;
   return shareEnabled_(ev.user_id, user.user_id, shareRows);
 }
 
-/** ログイン中の会員が見られる限定公開イベント（自分の分＋ONにしてくれた人の分） */
+/** ログイン中の会員だけが見られるイベント
+ *   ・登録者まで（members）：会員なら全員
+ *   ・限定公開（limited）：自分の分＋公開をONにしてくれた人の分 */
 function getLimitedEvents_(b) {
   const user = authUser_(b.token);
   const now = Date.now();
@@ -1280,7 +1286,7 @@ function getLimitedEvents_(b) {
   owners[user.user_id] = true;
   shares.forEach(s => { if (String(s.target_id) === user.user_id && bool_(s.enabled)) owners[String(s.owner_id)] = true; });
   const rows = readAll_(sheet_(CONFIG.SHEET_EVENTS))
-    .filter(r => r.id && String(r.status) === 'active' && ms_(r.expires_at) > now && visOf_(r) === 'limited' && owners[String(r.user_id)]);
+    .filter(r => r.id && String(r.status) === 'active' && ms_(r.expires_at) > now && (visOf_(r) === 'members' || (visOf_(r) === 'limited' && owners[String(r.user_id)])));
   if (!rows.length) return { ok: true, events: [] };
   const users = userMap_();
   const stats = participantStats_();
@@ -1291,7 +1297,7 @@ function getLimitedEvents_(b) {
 function setEventVisibility_(b) {
   const user = authUser_(b.token);
   const id = String(b.id || '');
-  const vis = b.visibility === 'limited' ? 'limited' : 'public';
+  const vis = normVis_(b.visibility);
   const saved = withLock_(() => {
     const sh = sheet_(CONFIG.SHEET_EVENTS);
     const ev = readAll_(sh).find(r => String(r.id) === id);

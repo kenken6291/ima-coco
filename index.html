@@ -243,6 +243,7 @@
       <div class="bg-sky border-2 border-ink rounded-2xl p-3 text-xs leading-relaxed mb-2 max-h-56 overflow-y-auto">
         <p class="font-bold text-sm mb-1">利用上の注意</p>
         <p>・「みんなに公開」の投稿は誰でも見られます。自宅など個人が特定される場所は投稿しないでください。</p>
+        <p>・「登録者まで」の投稿は、ログインした会員なら誰でも見られます（知らない会員も含みます）。</p>
         <p>・「限定公開」の投稿は、あなたが公開をONにした会員だけが見られます。相手が画面を保存・転送する可能性はあります。</p>
         <p>・参加表明すると、ニックネームとメッセージが主催者と他の参加者に表示されます。</p>
         <p>・初対面の人と会うときは人目のある場所で。未成年の方は保護者の同意を得てください。</p>
@@ -416,6 +417,7 @@
       <span class="label">公開範囲</span>
       <div id="visChips" class="flex flex-wrap gap-2 mb-2">
         <button class="chip" data-vis="public"><i class="fa-solid fa-earth-asia mr-1"></i>みんなに公開</button>
+        <button class="chip" data-vis="members"><i class="fa-solid fa-id-card mr-1"></i>登録者まで</button>
         <button class="chip" data-vis="limited"><i class="fa-solid fa-lock mr-1"></i>公開相手だけ（限定公開）</button>
       </div>
       <p id="visHint" class="text-xs text-ink/60 mb-5"></p>
@@ -504,7 +506,7 @@
 
     <h3>📍 地図を見る</h3>
     <ul>
-      <li>ピンをタップすると詳細が開きます。<b>LIVE</b>は開催中、<b>NEW</b>は15分以内の新着、🔒は限定公開です。</li>
+      <li>ピンをタップすると詳細が開きます。<b>LIVE</b>は開催中、<b>NEW</b>は15分以内の新着、🪪は登録者まで、🔒は限定公開です。</li>
       <li>上の種別ボタンで絞り込み、右下の <i class="fa-solid fa-list-ul"></i> でエリア別の一覧が見られます。</li>
       <li>投稿は表示期限が来ると地図から自動で消えます。</li>
     </ul>
@@ -528,18 +530,24 @@
       <li>「主催者に直接申し込み」のイベントは、表示された連絡先SNSから申し込んでください。</li>
     </ul>
 
+    <h3>🪪 会員だけに見せる（登録者まで）</h3>
+    <ul>
+      <li>投稿のとき「公開範囲」で「登録者まで」を選ぶと、会員登録してログインした人だけに表示されます。ログインしていない人の地図には出ません。</li>
+      <li>公開相手の設定は不要です。知らない会員も見られる点は「みんなに公開」と同じなので、個人が特定される情報は書かないでください。</li>
+    </ul>
+
     <h3>🔒 家族・友人だけに見せる（限定公開）</h3>
     <ol>
       <li>マイページの「公開相手（家族・友人）」で、相手のニックネームかメールアドレスを入れて追加します（相手も会員登録が必要です）。</li>
       <li>追加した直後は<b>非公開（OFF）</b>です。見せたい相手のスイッチをONにしてください。いつでもOFFに戻せます。</li>
       <li>投稿のとき「公開範囲」で「公開相手だけ（限定公開）」を選ぶと、ONにした相手と自分だけに表示されます。</li>
-      <li>投稿後もマイページの一覧で「みんなに公開／限定公開」をワンタップで切り替えられます。</li>
+      <li>投稿後もマイページの一覧のボタンをタップするたびに「みんなに公開 → 登録者まで → 限定公開」の順で切り替えられます。</li>
     </ol>
 
     <h3><i class="fa-brands fa-line" style="color:#06C755"></i> LINEなどで送る</h3>
     <ul>
       <li>詳細の「LINEで送る」で、イベントのリンクをLINEのトークに送れます。「その他」でメールや他のアプリ、「コピー」でリンクのコピーもできます。</li>
-      <li>限定公開のリンクは、公開をONにした相手がログインしたときだけ開けます。</li>
+      <li>登録者までのリンクは会員がログインしたとき、限定公開のリンクは公開をONにした相手がログインしたときだけ開けます。</li>
       <li>マイページの「LINEで招待」から、家族や友人に今CoCoへの登録を案内できます。</li>
     </ul>
 
@@ -631,7 +639,7 @@
 /* =========================================================
  * 設定：GASのウェブアプリURL
  * ========================================================= */
-const APP_VERSION = 'v2.1.0';   // 画面のバージョン（GAS側の APP_VERSION とそろえる）
+const APP_VERSION = 'v2.2.0';   // 画面のバージョン（GAS側の APP_VERSION とそろえる）
 const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxxQSPk7DVxkqxCOg-7ptiq7kYNumIdaHkaRwnPsbxf7Tv8diDNPvlFXrtepWp2gKb5qw/exec';
 
 /* =========================================================
@@ -865,7 +873,7 @@ function pinIcon(ev, i) {
                <div class="coco-pin-body"></div>
                <div class="coco-pin-emoji">${esc(ev.icon || c.icon)}</div>
                ${badge}
-               ${ev.visibility === 'limited' ? '<span class="coco-pin-lock" aria-label="限定公開">🔒</span>' : ''}
+               ${ev.visibility === 'limited' ? '<span class="coco-pin-lock" aria-label="限定公開">🔒</span>' : ev.visibility === 'members' ? '<span class="coco-pin-lock" aria-label="登録者まで">🪪</span>' : ''}
                ${ev.participant_count ? `<span class="coco-pin-count">👥${ev.participant_count}</span>` : ''}
              </div>
            </div>`,
@@ -1007,7 +1015,7 @@ function openDetail(id) {
       <div class="flex items-start gap-3">
         <div class="w-14 h-14 shrink-0 rounded-2xl border-2 border-ink flex items-center justify-center text-3xl" style="background:${c.color}">${esc(ev.icon || c.icon)}</div>
         <div class="min-w-0 flex-1">
-          <p class="text-xs font-bold text-ink/60">${ev.visibility === 'limited' ? '<span class="inline-block bg-ink text-white rounded-full px-2 mr-1">🔒 限定公開</span>' : ''}${esc(c.label)}　${esc(ev.nickname)}さん　${ago(ev.created_at)}</p>
+          <p class="text-xs font-bold text-ink/60">${ev.visibility === 'limited' ? '<span class="inline-block bg-ink text-white rounded-full px-2 mr-1">🔒 限定公開</span>' : ev.visibility === 'members' ? '<span class="inline-block bg-mint text-ink border border-ink rounded-full px-2 mr-1">🪪 登録者まで</span>' : ''}${esc(c.label)}　${esc(ev.nickname)}さん　${ago(ev.created_at)}</p>
           <h2 id="dTitle" class="font-display text-xl leading-snug break-words">${esc(ev.title)}</h2>
         </div>
         <button class="close-sheet-d w-10 h-10 text-xl shrink-0" aria-label="閉じる"><i class="fa-solid fa-xmark"></i></button>
@@ -1058,7 +1066,7 @@ function openDetail(id) {
           <button id="btnShare" class="sticker bg-white rounded-2xl py-3 font-bold text-sm"><i class="fa-solid fa-arrow-up-from-bracket mr-1"></i>その他</button>
           <button id="btnCopy" class="sticker bg-white rounded-2xl py-3 font-bold text-sm"><i class="fa-regular fa-copy mr-1"></i>コピー</button>
         </div>
-        ${ev.visibility === 'limited' ? '<p class="text-[11px] text-ink/60 mt-1.5"><i class="fa-solid fa-lock mr-1"></i>限定公開のリンクは、公開をONにした会員がログインしたときだけ開けます。</p>' : ''}
+        ${ev.visibility === 'limited' ? '<p class="text-[11px] text-ink/60 mt-1.5"><i class="fa-solid fa-lock mr-1"></i>限定公開のリンクは、公開をONにした会員がログインしたときだけ開けます。</p>' : ev.visibility === 'members' ? '<p class="text-[11px] text-ink/60 mt-1.5"><i class="fa-solid fa-id-card mr-1"></i>登録者までのリンクは、会員がログインしたときだけ開けます。</p>' : ''}
       </section>
 
       ${mine
@@ -1098,7 +1106,7 @@ function openDetail(id) {
 function appUrl() { return location.origin + location.pathname; }
 function eventUrl(ev) { return appUrl() + '?e=' + encodeURIComponent(ev.id); }
 function eventShareText(ev) {
-  return `${ev.icon} ${ev.title}${ev.summary ? '｜' + ev.summary : ''}\n📅 ${fmtRange(evStart(ev), evEnd(ev))}\n📍 ${placeText(ev)}${ev.visibility === 'limited' ? '\n🔒 限定公開（ログインして見てね）' : ''}\n#今CoCo`;
+  return `${ev.icon} ${ev.title}${ev.summary ? '｜' + ev.summary : ''}\n📅 ${fmtRange(evStart(ev), evEnd(ev))}\n📍 ${placeText(ev)}${ev.visibility === 'limited' ? '\n🔒 限定公開（ログインして見てね）' : ev.visibility === 'members' ? '\n🪪 登録者まで（会員登録・ログインして見てね）' : ''}\n#今CoCo`;
 }
 /** LINEのトーク選択画面を開いて、文章とリンクを送る */
 function shareToLine(text, url) {
@@ -1449,7 +1457,7 @@ async function openMyPage() {
         </button>
         <p class="text-sm mt-2"><i class="fa-solid fa-user-group mr-1"></i>参加表明 <b>${ev.participant_count}</b>人（${ev.participant_n}組）
           ${ev.participants.length ? `<span class="text-xs text-ink/60">：${ev.participants.slice(0, 6).map(p => esc(p.nickname)).join('、')}${ev.participants.length > 6 ? ' ほか' : ''}</span>` : ''}</p>
-        <button class="my-vis w-full mt-2 flex items-center justify-between gap-2 border-2 border-ink rounded-xl px-3 py-2 text-sm font-bold ${ev.visibility === 'limited' ? 'bg-ink text-white' : 'bg-sky'}" data-id="${esc(ev.id)}" data-vis="${ev.visibility === 'limited' ? 'limited' : 'public'}">
+        <button class="my-vis w-full mt-2 flex items-center justify-between gap-2 border-2 border-ink rounded-xl px-3 py-2 text-sm font-bold ${visBtnCls(ev.visibility)}" data-id="${esc(ev.id)}" data-vis="${normVis(ev.visibility)}">
           ${visLabel(ev.visibility)}<span class="text-[11px] opacity-75 shrink-0">タップで切替</span>
         </button>
         <div class="grid grid-cols-3 gap-2 mt-2">
@@ -1518,34 +1526,43 @@ $('#setPassSubmit').addEventListener('click', () => withButton($('#setPassSubmit
 $('#btnLogout').addEventListener('click', async () => {
   const token = state.auth?.token;
   saveAuth(null); state.partData = null; state.shares = null; closeSheets();
-  state.events = state.events.filter(ev => ev.visibility !== 'limited');
+  state.events = state.events.filter(ev => normVis(ev.visibility) === 'public');
   renderMarkers(); toast('ログアウトしました');
   try { await apiPost({ action: 'logout', token }); } catch (_) {}
 });
 
 /* ---------- 公開範囲 ---------- */
+// public=みんなに公開 / members=登録者まで（ログイン会員のみ） / limited=公開相手だけ
+const VIS_ORDER = ['public', 'members', 'limited'];
+const VIS_NAME = { public: 'みんなに公開', members: '登録者まで', limited: '限定公開' };
+function normVis(v) { return VIS_ORDER.includes(v) ? v : 'public'; }
+function visBtnCls(v) { v = normVis(v); return v === 'limited' ? 'bg-ink text-white' : v === 'members' ? 'bg-mint' : 'bg-sky'; }
 function visLabel(v) {
-  return v === 'limited'
-    ? '<span><i class="fa-solid fa-lock mr-1"></i>限定公開（公開相手だけ）</span>'
-    : '<span><i class="fa-solid fa-earth-asia mr-1"></i>みんなに公開</span>';
+  v = normVis(v);
+  if (v === 'limited') return '<span><i class="fa-solid fa-lock mr-1"></i>限定公開（公開相手だけ）</span>';
+  if (v === 'members') return '<span><i class="fa-solid fa-id-card mr-1"></i>登録者まで（ログイン会員だけ）</span>';
+  return '<span><i class="fa-solid fa-earth-asia mr-1"></i>みんなに公開</span>';
 }
 async function toggleEventVisibility(btn, ev) {
   if (!ev) return;
-  const next = btn.dataset.vis === 'limited' ? 'public' : 'limited';
-  const msg = next === 'limited'
-    ? `「${ev.title}」を限定公開にしますか？\n自分と、公開相手でONにした会員だけが見られるようになります。`
-    : `「${ev.title}」をみんなに公開しますか？\n地図を見た人なら誰でも見られるようになります。`;
+  const cur = normVis(btn.dataset.vis);
+  const next = VIS_ORDER[(VIS_ORDER.indexOf(cur) + 1) % VIS_ORDER.length];   // みんな → 登録者まで → 限定 → みんな
+  const msg = {
+    limited: `「${ev.title}」を限定公開にしますか？\n自分と、公開相手でONにした会員だけが見られるようになります。`,
+    members: `「${ev.title}」を登録者までにしますか？\n会員登録してログインした人だけが見られるようになります。`,
+    public: `「${ev.title}」をみんなに公開しますか？\n地図を見た人なら誰でも見られるようになります。`,
+  }[next];
   if (!confirm(msg)) return;
   btn.disabled = true;
   try {
     const j = await apiPost({ action: 'setEventVisibility', token: state.auth.token, id: ev.id, visibility: next });
-    ev.visibility = j.event.visibility;
+    ev.visibility = normVis(j.event.visibility);
     btn.dataset.vis = ev.visibility;
-    btn.className = btn.className.replace(/\bbg-(ink|sky)\b/g, '').replace(/\btext-white\b/g, '') + (ev.visibility === 'limited' ? ' bg-ink text-white' : ' bg-sky');
+    btn.className = btn.className.replace(/\bbg-(ink|sky|mint)\b/g, '').replace(/\btext-white\b/g, '').replace(/\s+/g, ' ').trim() + ' ' + visBtnCls(ev.visibility);
     btn.innerHTML = visLabel(ev.visibility) + '<span class="text-[11px] opacity-75 shrink-0">タップで切替</span>';
     state.events = [j.event, ...state.events.filter(x => x.id !== j.event.id)];
     renderMarkers();
-    toast(ev.visibility === 'limited' ? '限定公開にしました' : 'みんなに公開しました');
+    toast(VIS_NAME[ev.visibility] + 'にしました');
   } catch (err) {
     if (!handleAuthError(err)) toast(err.message, 4000);
   } finally { btn.disabled = false; }
@@ -1945,7 +1962,7 @@ function openEdit(ev) {
     fee: FEE_VALUES.includes(ev.fee) ? ev.fee : '',
     ages: cond.ages, gender: cond.gender,
     join: ev.join_method === 'direct' ? 'direct' : 'app',
-    vis: ev.visibility === 'limited' ? 'limited' : 'public',
+    vis: normVis(ev.visibility),
   };
   resetPostForm();
   $('#pTitle').value = ev.title; $('#pTitleCount').textContent = ev.title.length;
@@ -2024,7 +2041,9 @@ function syncChips() {
   $$('#visChips .chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.vis === d.vis));
   $('#visHint').textContent = d.vis === 'limited'
     ? '自分と、マイページの「公開相手（家族・友人）」でONにした会員だけが見られます。相手の追加やON／OFFはマイページから。'
-    : '地図を見た人なら誰でも（ログインしていなくても）見られます。';
+    : d.vis === 'members'
+      ? '会員登録してログインした人だけが見られます。ログインしていない人の地図には表示されません。'
+      : '地図を見た人なら誰でも（ログインしていなくても）見られます。';
   $('#joinHint').textContent = d.join === 'direct'
     ? '詳細に「参加表明は主催者に直接申し込んでください」と表示し、アプリの参加表明ボタンは出しません。アプリからの参加表明の登録はできなくなります。下の連絡先SNSを1つ以上入れてください。'
     : '会員がアプリから参加表明できます。参加者リストは主催者と参加者だけに表示されます。';
@@ -2340,7 +2359,7 @@ async function submitPost() {
     if (editing) toast('修正を保存しました');
     else {
       burst(innerWidth / 2, innerHeight / 2);
-      toast(j.event.visibility === 'limited' ? '限定公開で投稿しました。LINEで送って知らせよう！' : '投稿しました！地図に載りました', 3200);
+      toast(j.event.visibility === 'limited' ? '限定公開で投稿しました。LINEで送って知らせよう！' : j.event.visibility === 'members' ? '登録者までで投稿しました！会員の地図に載りました' : '投稿しました！地図に載りました', 3200);
     }
     setTimeout(() => openDetail(j.event.id), 900);
   } catch (err) {
@@ -2393,7 +2412,7 @@ $('#btnRefresh').addEventListener('click', async () => {
     if (ev) { state.map.setView([ev.lat, ev.lng], 16); openDetail(eid); }
     else if (!isMember()) {
       history.replaceState(null, '', location.pathname);
-      requireAuth('このリンクは限定公開のイベントかもしれません。ログインすると見られる場合があります。', async () => {
+      requireAuth('このリンクは会員向け（登録者まで・限定公開）のイベントかもしれません。ログインすると見られる場合があります。', async () => {
         await loadEvents(true);
         const e2 = state.events.find(x => x.id === eid);
         if (e2) { state.map.setView([e2.lat, e2.lng], 16); openDetail(eid); }
